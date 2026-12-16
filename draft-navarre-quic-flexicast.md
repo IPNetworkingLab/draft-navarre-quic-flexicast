@@ -37,11 +37,11 @@ normative:
   RFC2119:
   QUIC-TRANSPORT: rfc9000
   QUIC-TLS: rfc9001
-  MULTIPATH-QUIC: I-D.ietf-quic-multipath
+  MULTIPATH-QUIC: rfc10069
   RFC8446:
 
 informative:
-  I-D.jholland-quic-multicast-08:
+  I-D.jholland-quic-multicast-09:
   I-D.pardue-quic-http-mcast:
   RFC1112:
   RFC4607:
@@ -62,7 +62,7 @@ informative:
       - "ACM SIGCOMM Computer Communication Review (CCR)"
     target:
       "https://dial.uclouvain.be/pr/boreal/object/boreal:301111"
-  I-D.draft-krose-multicast-security:
+  I-D.ietf-mboned-multicast-security:
   RFC4654:
   RFC9002:
 
@@ -106,14 +106,12 @@ The deployment of QUIC opens an interesting opportunity to reconsider the
 utilization of IP Multicast. As QUIC runs above UDP, it could easily use
 IP multicast to deliver information along multicast trees, while offering the native reliability and security features of the protocol. Multicast
 extensions to QUIC have already been proposed in
-{{I-D.pardue-quic-http-mcast}} and {{I-D.jholland-quic-multicast-08}}.
-To our knowledge, these extensions have not been fully implemented and deployed.
-Additionally, these solutions suggest to share a QUIC connection between multiple receivers from a specific source, as well as individual connections.
-This design requires applications to handle two distinct connections in case of packet losses and multicast failures.
+{{I-D.pardue-quic-http-mcast}} and {{I-D.jholland-quic-multicast-09}}.
+To our knowledge, these extensions have not been widely deployed.
+Earlier designs {{I-D.pardue-quic-http-mcast}} proposed a shared multicast QUIC session on {{QUIC-TRANSPORT}} with optional unicast HTTP repair, requiring applications that use unicast recovery or fallback to coordinate that session alongside a separate unicast connection, while {{I-D.jholland-quic-multicast-09}} models unicast-anchored multicast channels as additional server-to-client paths using Multipath QUIC concepts alongside server-directed membership and dedicated rate-limit, packet-integrity, and channel-acknowledgment frames.
 
 
-Flexicast QUIC takes a different approach. Instead of extending QUIC {{QUIC-TRANSPORT}},
-Flexicast QUIC extends Multipath QUIC {{MULTIPATH-QUIC}}. Multipath QUIC
+Flexicast QUIC takes a more minimal approach on top of Multipath QUIC {{MULTIPATH-QUIC}}, reusing standard Multipath PATH_ACK feedback with receiver-driven flow membership while leaving source-authentication and forward erasure correction mechanisms to modular extensions. Multipath QUIC
 already includes several features that are very useful to allow a QUIC
 connection to use unicast and multicast simultaneously.
 
@@ -350,7 +348,7 @@ The FC_ANNOUNCE frame also contains the source address, destination address and 
 multicast flow. If the destination address is an IP multicast address, then the multicast flow uses an IP multicast
 tree and the receiver MUST join this tree and listen to the specified UDP port number. If the destination address is the
 unicast IP address of the receiver, then the receiver MUST listen to the specified UDP port number on this address.
-_TBD: how to avoid colission with an already bound UDP destination port.
+_TBD: how to avoid collision with an already bound UDP destination port._
 
 The source MAY advertise multiple distinct multicast flows to a given receiver, i.e., multicast flows with
 distinct Flexicast Flow ID.
@@ -516,8 +514,8 @@ Because the flow control limits are shared between multiple paths within the sam
 # Packet protection {#sec-packet-protection}
 
 Packet protection for QUIC version 1 is specified in {{Section 5 of QUIC-TLS}}.
-{{Section 4 of MULTIPATH-QUIC}} further expands this design when multiple paths with different packet number spaces are used.
-Because the multicast flow is shared among multiple receivers, this document modifies the design from {{Section 4 of MULTIPATH-QUIC}}.
+{{Section 2.4 of MULTIPATH-QUIC}} further expands this design when multiple paths with different packet number spaces are used.
+Because the multicast flow is shared among multiple receivers, this document modifies the design from {{Section 2.4 of MULTIPATH-QUIC}}.
 
 ## Protection Keys
 
@@ -531,7 +529,7 @@ Since no explicit path probing phase is used in Flexicast QUIC, the receiver can
 
 ## Nonce Calculation
 
-{{Section 4 of MULTIPATH-QUIC}} expands the computation of the Nonce from {{Section 5.3 of QUIC-TLS}} to integrate the least significant 32 bits of the Path ID to guarantee its uniqueness.
+{{Section 2.4 of MULTIPATH-QUIC}} expands the computation of the Nonce from {{Section 5.3 of QUIC-TLS}} to integrate the least significant 32 bits of the Path ID to guarantee its uniqueness.
 A multicast flow is shared among multiple receivers simultaneously, thus requiring that all receivers share the same Path ID for the same multicast flow. Since receivers are allowed to dynamically change the multicast flows they listen, it is impossible to ensure that all receivers use the same Path ID for the same multicast flow.
 
 However, since each multicast flow uses its own set of TLS keys, the computation of the Nonce is decorelated between any pair of multicast flows, and between any multicast flow and any unicast path with a receiver. It is therefore not mandatory anymore to use the Path ID to ensure the uniqueness of the Nonce.
@@ -687,14 +685,14 @@ Key: Byte-sequence of the decryption key of the Multicast flow.
 
 Algorithm: The bit-encoded algorithm used for decryption, defined in Section {{fc-key-algorithm}}.
 
-FC_KEY frames are ack-eliciting. If a packet containing an FC_STATE frame is considered lost, the peer SHOULD repeat it.
+FC_KEY frames are ack-eliciting. If a packet containing an FC_KEY frame is considered lost, the source SHOULD repeat it.
 
 The source MAY send new FC_KEY frames with an increased sequence number to notify a new decryption key.
 This mechanism can be used to provide backward and forward secrecy with dynamic Flexicast groups.
 
 ### FC_KEY algorithms {#fc-key-algorithm}
 
-The algorithms and their encoding follow {{RFC8446}} and {QUIC-TLS}.
+The algorithms and their encoding follow {{RFC8446}} and {{QUIC-TLS}}.
 TODO: expand this section.
 
 # Discussion {#sec-further}
@@ -718,7 +716,7 @@ This version of Flexicast QUIC uses a key shared between the source and all rece
 to authenticate and encrypt the data sent by the source over the multicast tree.
 A malicious receiver who has received the shared key could inject fake data over
 the multicast tree provided that it can spoof the IP address of the source. Techniques
-have been proposed to authenticate the frames sent by the source {{I-D.draft-krose-multicast-security}}.
+have been proposed to authenticate the frames or packets sent by the source (such as unicast-anchored packet integrity hashes {{I-D.jholland-quic-multicast-09}} or asymmetric source authentication {{I-D.ietf-mboned-multicast-security}}).
 Subsequent documents will detail how Flexicast QUIC can be extended to support such
 techniques.
 
@@ -733,7 +731,7 @@ uses a variant of the CUBIC congestion control.
 
 # Security Considerations
 
-This section highlights security considerations when operating a Flexicast QUIC communication between a single source and multiple receivers. Since a unique multicast flow is shared among multiple receivers, additional threats must be addresses compared to a one-to-one (Multipath) QUIC connection. The security considerations when falling-back on unicast are similar to {{Section 10 of MULTIPATH-QUIC}}.
+This section highlights security considerations when operating a Flexicast QUIC communication between a single source and multiple receivers. Since a unique multicast flow is shared among multiple receivers, additional threats must be addresses compared to a one-to-one (Multipath) QUIC connection (including group-key insider forgery and local-network subscription exposure via IGMP/MLD; see {{I-D.ietf-mboned-multicast-security}}). The security considerations when falling-back on unicast are similar to {{Section 7 of MULTIPATH-QUIC}}.
 
 TODO: this section will be expanded in future versions of this document.
 
