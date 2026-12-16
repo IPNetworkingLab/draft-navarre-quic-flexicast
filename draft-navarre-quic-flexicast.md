@@ -65,6 +65,7 @@ informative:
   I-D.ietf-mboned-multicast-security:
   RFC4654:
   RFC9002:
+  RFC9221:
 
 --- abstract
 
@@ -718,7 +719,9 @@ proposed techniques to add Forward Erasure Correction to QUIC {{QUIRL}}, {{rQUIC
 {{I-D.draft-michel-quic-fec}}. FEC can be sent a priori to enable receivers
 to recover from different packet losses without having to wait for retransmissions or
 a posteriori by sending a repair symbol that enables different receivers to recover
-different lost frames.
+different lost frames. When FEC or application-layer recovery is used, packet-level PATH_ACK feedback remains separate from object recovery so that recovered payloads do not mask genuine packet gaps.
+
+Alternatively, Forward Erasure Correction can be layered above QUIC without introducing new transport frame types by carrying systematic source and parity symbols (using fixed-rate block or rateless codes) in DATAGRAM frames {{RFC9221}} across the multicast flow and DATAGRAM-capable unicast paths, while coordinating recovery over typed application streams on each receiver's authenticated unicast connection. Shared multicast DATAGRAM symbols require negotiated {{RFC9221}} support and must be sized so the encoded DATAGRAM frame fits within the smallest max_datagram_frame_size and the enclosing QUIC packet and IP/UDP headers fit within the smallest path MTU across active flow members, serving non-DATAGRAM receivers over unicast streams and smaller-limit DATAGRAM receivers over unicast streams or smaller unicast DATAGRAM symbols. Those streams can negotiate coding capabilities, signal block boundaries and delivery deadlines even when trailing source symbols are lost, request repairs by missing symbol index or required rateless degrees of freedom, advance rolling checkpoints when full reliability is needed, and retire expired unrecovered objects under bounded recovery. A source receiving a unicast request for additional repair symbols can send fresh symbols on the multicast flow, allowing other receivers with losses in the same coding block to use them as well. Keeping the shared-key multicast flow restricted to DATAGRAM packets avoids exposing QUIC stream state to group-key forgery ({{sec-forged-multicast}}), allows expired objects to be skipped without head-of-line blocking, and preserves the separation between wire-level PATH_ACK telemetry and object recovery without dedicated transport-layer recovery frames.
 
 This version of Flexicast QUIC uses a key shared between the source and all receivers
 to authenticate and encrypt the data sent by the source over the multicast tree.
