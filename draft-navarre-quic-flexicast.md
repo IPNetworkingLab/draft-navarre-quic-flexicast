@@ -37,11 +37,11 @@ normative:
   RFC2119:
   QUIC-TRANSPORT: rfc9000
   QUIC-TLS: rfc9001
-  MULTIPATH-QUIC: I-D.ietf-quic-multipath
+  MULTIPATH-QUIC: rfc10069
   RFC8446:
 
 informative:
-  I-D.jholland-quic-multicast-08:
+  I-D.jholland-quic-multicast-09:
   I-D.pardue-quic-http-mcast:
   RFC1112:
   RFC4607:
@@ -62,9 +62,10 @@ informative:
       - "ACM SIGCOMM Computer Communication Review (CCR)"
     target:
       "https://dial.uclouvain.be/pr/boreal/object/boreal:301111"
-  I-D.draft-krose-multicast-security:
+  I-D.ietf-mboned-multicast-security:
   RFC4654:
   RFC9002:
+  RFC9221:
 
 --- abstract
 
@@ -106,14 +107,12 @@ The deployment of QUIC opens an interesting opportunity to reconsider the
 utilization of IP Multicast. As QUIC runs above UDP, it could easily use
 IP multicast to deliver information along multicast trees, while offering the native reliability and security features of the protocol. Multicast
 extensions to QUIC have already been proposed in
-{{I-D.pardue-quic-http-mcast}} and {{I-D.jholland-quic-multicast-08}}.
-To our knowledge, these extensions have not been fully implemented and deployed.
-Additionally, these solutions suggest to share a QUIC connection between multiple receivers from a specific source, as well as individual connections.
-This design requires applications to handle two distinct connections in case of packet losses and multicast failures.
+{{I-D.pardue-quic-http-mcast}} and {{I-D.jholland-quic-multicast-09}}.
+To our knowledge, these extensions have not been widely deployed.
+Earlier designs {{I-D.pardue-quic-http-mcast}} proposed a shared multicast QUIC session on {{QUIC-TRANSPORT}} with optional unicast HTTP repair, requiring applications that use unicast recovery or fallback to coordinate that session alongside a separate unicast connection, while {{I-D.jholland-quic-multicast-09}} models unicast-anchored multicast channels as additional server-to-client paths using Multipath QUIC concepts alongside server-directed membership and dedicated rate-limit, packet-integrity, and channel-acknowledgment frames.
 
 
-Flexicast QUIC takes a different approach. Instead of extending QUIC {{QUIC-TRANSPORT}},
-Flexicast QUIC extends Multipath QUIC {{MULTIPATH-QUIC}}. Multipath QUIC
+Flexicast QUIC takes a more minimal approach on top of Multipath QUIC {{MULTIPATH-QUIC}}, reusing standard Multipath PATH_ACK feedback with receiver-driven flow membership while leaving source-authentication and forward erasure correction mechanisms to modular extensions. Multipath QUIC
 already includes several features that are very useful to allow a QUIC
 connection to use unicast and multicast simultaneously.
 
@@ -344,13 +343,13 @@ In Flexicast QUIC, the source decides the Flexicast Flow ID identifying a multic
 
 Through the FC_ANNOUNCE frame, the source advertises the Flexicast Flow ID of the multicast flow to listen to.
 The advertised Flexicast Flow ID serves as the Destination Connection ID for packets sent on the multicast flow.
-_TBD: how to avoid colission.
+_TBD: how to avoid collision. In addition, because 1-RTT short-header packets do not carry a Destination Connection ID length, demultiplexing multiple flows (or unicast traffic) on a shared receive socket requires the Flow IDs and any unicast Connection IDs sharing that socket to be fixed-length or mutually prefix-free, or the use of distinct sockets._
 
 The FC_ANNOUNCE frame also contains the source address, destination address and UDP destination port number of the
 multicast flow. If the destination address is an IP multicast address, then the multicast flow uses an IP multicast
 tree and the receiver MUST join this tree and listen to the specified UDP port number. If the destination address is the
 unicast IP address of the receiver, then the receiver MUST listen to the specified UDP port number on this address.
-_TBD: how to avoid colission with an already bound UDP destination port.
+_TBD: how to avoid collision with an already bound UDP destination port._
 
 The source MAY advertise multiple distinct multicast flows to a given receiver, i.e., multicast flows with
 distinct Flexicast Flow ID.
@@ -370,45 +369,43 @@ Multicast flow management is handled with the FC_STATE frame (see {{fc-state-fra
 The receiver sends an FC_STATE frame with the Flexicast Flow ID of the multicast flow it wants to join and the JOIN action.
 
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
-.-----------------.
-|     Unaware     |<-----------------------------.
-.-----------------.                              |
-         |                                       |
-         | Receives FC_ANNOUNCE frame            |
-         v                                       |
-.-----------------.                              |
-| Aware, unjoined |<---------------------------. |
-.-----------------.                            | |
-         |                                     | |
-         | Sends FC_STATE frame                | |
-         | with JOIN action                    | |
-         v                                     | |
-.-----------------.                            | |
-|Joined, needs key|                            | |
-.-----------------.                            | |
-         |                                     | |
-         | Receives FC_KEY frame               | |
-         | with master secret                  | |
-         v                      Receives/sends | |
-.-----------------.             FC_STATE frame | |
-|      Joined     |          with LEAVE action | |
-.-----------------.                            | |
-        |                                      | |
-        | Sends FC_STATE frame                 | |
-        | with LISTEN action                   | |
-        v                                      | |
-.-----------------.                            | |
-| Ready to listen |----------------------------. |
-.-----------------.                              |
-        |        Receives a withdraw FC_ANNOUNCE |
-        .----------------------------------------.
+                 .-----------------.
+            .--->|     Unaware     |
+            |    .-----------------.
+            |             |
+            |             | Receives FC_ANNOUNCE frame
+            |             v
+            |    .-----------------.
+            +----| Aware, unjoined |<----------------------------.
+            |    .-----------------.                             |
+            |             |                                      |
+            |             | Sends FC_STATE frame                 |
+            |             | with JOIN action                     |
+            |             v                                      |
+Receives a  |    .-----------------.                             |
+withdraw    +----|Joined, needs key|-----------------------------+
+FC_ANNOUNCE |    .-----------------.                             |
+            |             |                                      |
+            |             | Receives FC_KEY frame                |
+            |             | with group traffic secret            |
+            |             v                                      |
+            |    .-----------------.                             |
+            +----|      Joined     |-----------------------------+
+            |    .-----------------.                             |
+            |             |                       Receives/sends |
+            |             | Sends FC_STATE frame  FC_STATE frame |
+            |             | with LISTEN action    with LEAVE     |
+            |             v                       action         |
+            |    .-----------------.                             |
+            '----| Ready to listen |-----------------------------'
+                 .-----------------.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 {: #fig-join-fsm title="Receiver-side finite-state machine for a given multicast flow ID"}
 
-Upon reception of an FC_STATE frame with the JOIN action, the source sends an FC_KEY frame, containing the TLS master secret that will be used to derive the set of keys necessary for the receiver to decrypt packets
+Upon reception of an FC_STATE frame with the JOIN action, the source sends an FC_KEY frame, containing the group traffic secret that will be used to derive the set of keys necessary for the receiver to decrypt packets
 received on the multicast flow.
 The frame contains an indication on the current packet number sequence such that the receiver can correctly reconstitute the full packet number when receiving a QUIC packet on the flexicast flow
-The receiver SHOULD NOT process packets with a lower packet number, and applications SHOULD transmit through the unicast path any application data required for the receiver to correctly process subsequent packets received on the multicast flow ID.
+The receiver MUST NOT process packets with a lower packet number under that key, and applications SHOULD transmit through the unicast path any application data required for the receiver to correctly process subsequent packets received on the multicast flow ID.
 Starting from the advertised first packet number of interest, the source MUST retransmit on any path any lost reliable frames.
 
 Once the receiver received the FC_KEY frame and its underlying multicast network is ready to receive packets on the multicast flow, it sends an FC_STATE frame to the source with the LISTEN action.
@@ -417,6 +414,7 @@ The Flexicast QUIC source SHOULD NOT consider the receiver as an active member o
 FC_STATE with the LISTEN action from the receiver.
 This process avoids the unlikely case where the receiver wants to join the multicast flow, but no underlying multicast distribution tree could be constructed toward the receiver (e.g., it lies in a unicast-only network).
 By not considering such receiver as an active member of the group, the Flexicast QUIC source avoids considering all sent packets as lost, potentially impacting its congestion state.
+If a receiver cannot attach to the underlying multicast flow (for example, if the local multicast join fails), it withholds FC_STATE(JOIN), or sends FC_STATE(LEAVE) with a higher sequence number ({{fc-state-frame}}) if it has already sent FC_STATE(JOIN), and can continue on the unicast path if the source keeps the connection open.
 
 ## Underlying (multicast) network
 
@@ -438,9 +436,8 @@ Receivers leave a multicast flow by sending an FC_STATE frame with the LEAVE act
 Upon reception of this frame, the Flexicast QUIC source MUST remove the receiver
 from the members of the multicast flow, and it MAY continue transmitting data through the unicast path
 with the receiver; the source MAY also decide to close the connection with the receiver, depending on the application.
-The receiver MUST drop any path state for the multicast flow regarding this multicast flow.
-The finite-state machine on the receiver-side MUST be reset to the same state as when it received
-the FC_ANNOUNCE for the first time.
+The receiver MUST stop sending PATH_ACK frames for this multicast flow, drop its active key, packet-number, replay, and ECN counter state, and apply the agreed LEAVE lifecycle for its feedback Path ID binding ({{sec-reliability}}), while retaining monotonic sequence-number tracking ({{sec-key-update}}, {{fc-announce-frame}}, {{fc-state-frame}}) and retired Path IDs.
+The finite-state machine on the receiver-side MUST return to the Aware, unjoined state.
 
 A receiver that previously left a multicast flow MAY attempt to join again the same flow, or another flow by
 restarting the phases from {{sec-join-fc-flow}}.
@@ -458,20 +455,23 @@ There are two reasons to decide on the source-side to remove receivers from the 
   multicast flow and continue receiving data through unicast, even temporarilly. A reason why it would be better to continue through the unicast path
   is that the underlying IP multicast tree may be failing.
 
-# Reliability
+# Reliability {#sec-reliability}
 
 The reliability mechanism of Flexicast QUIC uses the standard QUIC mechanisms.
 This section only details the reliability mechanisms for frames sent on the multicast flow.
 This document does not modify the reliability mechanism defined in {{RFC9002}} for packets sent on the unicast path.
 
 Receivers regularly send PATH_ACK frames back to the source on their unicast path. Receivers MUST send PATH_ACK frames for packets received on the multicast flow on their unicast path with the source.
-A Flexicast QUIC source receiving an PATH_ACK from a receiver on the multicast flow MUST close the connection with this receiver with an error of type FC_PROTOCOL_VIOLATION.
-The PATH_ACK frames sent by the receivers on their unicast path include the `path_id` field to refer to the multicast flow.
+Receivers MUST NOT send PATH_ACK frames on the multicast flow; because the multicast flow is unidirectional and uses a shared group key that cannot authenticate a specific sender, a Flexicast QUIC source MUST silently discard any packet received on or protected under a multicast flow rather than closing any receiver's unicast connection ({{sec-frames}}).
+On each receiver's unicast connection, the peers need an unambiguous binding from the Path ID carried in PATH_ACK to the advertised Flexicast Flow ID. The Flexicast Flow ID can be up to 20 octets, whereas the Path ID is numeric and subject to the limits in {{MULTIPATH-QUIC}}. Different receivers can use different Path IDs for the same multicast flow. On LEAVE, the receiver stops sending PATH_ACK frames for that flow and the source ignores PATH_ACK frames received while the receiver is unjoined; as part of the binding agreement, both peers MUST apply the same LEAVE policy -- either retiring the Path ID binding on LEAVE (binding a fresh Path ID on rejoin) or keeping it reserved exclusively to that Flexicast Flow ID until the flow is withdrawn (ignoring pre-rejoin feedback). Withdrawing a flow retires its binding, and delayed feedback for a retired binding MUST NOT be credited to any flow.
+
+Whether the binding is agreed via an application control exchange on the authenticated unicast connection or via a future transport extension (for example, a client-proposed Path ID in FC_STATE(JOIN) confirmed in FC_KEY), both peers reserve a fresh, nonzero Path ID within current limits ({{Section 2.1 of MULTIPATH-QUIC}} and {{Section 4.6 of MULTIPATH-QUIC}}) before using it in PATH_ACK, exclude it from unicast paths and other flows, and never reuse a retired Path ID on that connection. How peers negotiate and encode this binding remains open.
 
 A major change between {{RFC9002}}, and to some extent {{MULTIPATH-QUIC}} is that a Flexicast QUIC source receives
 acknowledgments from multiple receivers for the same data.
-A Flexicast QUIC source must wait for the acknowledgment from all receivers listening to the multicast flow before releasing state for the transmitted data.
-An acknowledgment-aggregation mechanism MUST be implemented, at least on the Flexicast QUIC source, to advance its state when all members of the multicast flow sent PATH_ACK frames to acknowledge data sent on the multicast flow.
+For each packet, the source MUST aggregate acknowledgments over the set of intended receivers active at transmission time. An acknowledgment from one receiver credits only that receiver, and a later join creates no obligation to acknowledge earlier packets.
+If a flow carries reliable frames, the source remains responsible for their delivery from the joining receiver's advertised FC_KEY packet number, including frames sent before the source receives FC_STATE(LISTEN) ({{sec-join-fc-flow}}). The source can deliver those frames on the receiver's unicast path.
+When a receiver leaves, the source can retire its pending group acknowledgment. If the unicast connection continues, the source still retains any reliable frame data needed for recovery on that connection.
 
 Bottleneck or malicious receivers may slow down, and even block the transmission of data, thus impacting the quality of service for other receivers.
 Similarly to {{RFC9002}}, a Flexicast QUIC source may decide to stop the communication with a specific receiver if it does
@@ -497,6 +497,8 @@ Since the Flexicast QUIC source can unilaterally evict such receivers, it can ad
 A mix of both approaches is also possible. A Flexicast QUIC source may expose multiple multicast flow, each operating at different bit-rate windows. For example, a first window would operate at a minimum bit-rate of 2 Mbps and a maximum bit-rate of 5 Mbps; another multicast flow would operate between 5 Mbps and 10 Mbps,...
 Receivers falling below the 2 Mbps bit-rate SHOULD be evicted from flexicast delivery; a Flexicast QUIC source MAY decide to continue the delivery through the unicast path.
 
+For replicated packets, the source SHOULD measure RTT from when it submitted the reporting receiver's copy rather than packet creation or an earlier copy's send time, as local queue blocking can separate copies; for native IP multicast, one submission time applies to all receivers. Similarly, ECN counts in PATH_ACK frames MUST be evaluated per receiver, as paths to different receivers can mark or bleach ECN differently: a receiver initializes its ECN counters for a multicast flow to zero upon joining, accumulates them monotonically across FC_KEY rotations for the duration of that uninterrupted membership (matching the continuous packet number sequence in {{sec-key-update}}, bounded by packets sent since that membership's initial FC_KEY packet number), and resets them on LEAVE.
+
 # Flow Control
 
 Similarly to the congestion control, an aggregated flow control mechanism extends the standard QUIC flow control mechanism from {{QUIC-TRANSPORT}}.
@@ -516,30 +518,35 @@ Because the flow control limits are shared between multiple paths within the sam
 # Packet protection {#sec-packet-protection}
 
 Packet protection for QUIC version 1 is specified in {{Section 5 of QUIC-TLS}}.
-{{Section 4 of MULTIPATH-QUIC}} further expands this design when multiple paths with different packet number spaces are used.
-Because the multicast flow is shared among multiple receivers, this document modifies the design from {{Section 4 of MULTIPATH-QUIC}}.
+{{Section 2.4 of MULTIPATH-QUIC}} further expands this design when multiple paths with different packet number spaces are used.
+Because the multicast flow is shared among multiple receivers, this document modifies the design from {{Section 2.4 of MULTIPATH-QUIC}}.
 
 ## Protection Keys
 
 This document extends the design from {{MULTIPATH-QUIC}} by requiring that all multicast flows use different TLS protection keys. Of course, these protections keys MUST be different from the protection keys derived during the handshake between the source and any receiver.
 
-For each multicast flow, the Flexicast QUIC source derives new random TLS keys that will be used to encrypt and decrypt the packets.
-The Flexicast QUIC source MUST derive these keys randomly, simulating a QUIC connection establishment alone.
-The master secret and used algorithm is sent through the FC_KEY frame ({{fc-key-frame}}) on the unicast path to receivers joining a multicast flow. The master secret and algorithm are used to derive the TLS decryption keys on the receivers.
+For each multicast flow, the Flexicast QUIC source generates a fresh random group traffic secret to derive the keys that will be used to encrypt and decrypt the packets.
+This group traffic secret and cipher suite identifier are sent through the FC_KEY frame ({{fc-key-frame}}) on the unicast path to receivers joining a multicast flow, and are used with the {{QUIC-TLS}} key schedule ("quic key", "quic iv", and "quic hp") to derive packet and header protection keys on the receivers.
 
 Since no explicit path probing phase is used in Flexicast QUIC, the receiver can use the dedicated protection key context whenever receiving a packet from the multicast flow directly after receiving the FC_KEY frame from the source.
 
 ## Nonce Calculation
 
-{{Section 4 of MULTIPATH-QUIC}} expands the computation of the Nonce from {{Section 5.3 of QUIC-TLS}} to integrate the least significant 32 bits of the Path ID to guarantee its uniqueness.
+{{Section 2.4 of MULTIPATH-QUIC}} expands the computation of the Nonce from {{Section 5.3 of QUIC-TLS}} to integrate the least significant 32 bits of the Path ID to guarantee its uniqueness.
 A multicast flow is shared among multiple receivers simultaneously, thus requiring that all receivers share the same Path ID for the same multicast flow. Since receivers are allowed to dynamically change the multicast flows they listen, it is impossible to ensure that all receivers use the same Path ID for the same multicast flow.
 
 However, since each multicast flow uses its own set of TLS keys, the computation of the Nonce is decorelated between any pair of multicast flows, and between any multicast flow and any unicast path with a receiver. It is therefore not mandatory anymore to use the Path ID to ensure the uniqueness of the Nonce.
 As such, this document removes the Path ID from the computation of the Nounce when sending packets on the multicast flows.
 
-## Key Update
+## Key Update {#sec-key-update}
 
-TODO in a future version of the draft.
+For a given Flexicast Flow ID, the source increases the FC_KEY sequence number on rotation and continues the flow's packet number sequence so packet numbers are never reused and delayed PATH_ACK frames remain unambiguous. For an announced flow (after validating the frame under {{sec-frames}} and {{fc-key-frame}}), a receiver MUST ignore FC_KEY frames received in the Aware, unjoined state (or after withdrawal); while in Joined or Ready to listen, it MUST ignore older generations and MUST preserve its packet-number and replay state on duplicate FC_KEY frames. On leaving a flow ({{sec-leave}}), it drops its active key, packet-number, and replay state, but MUST retain the highest accepted FC_KEY sequence number for that Flow ID and ignore lower generations on a subsequent join.
+
+A source could rotate the key on rejoin and signal the expected generation for that join; if two joins share a generation, how the receiver distinguishes a delayed FC_KEY's packet-number floor from the current join's floor (avoiding replay of prior-membership packets after replay state was dropped) remains open.
+
+To exclude a departing member, the source distributes a fresh group traffic secret only to remaining authorized members; exclusion takes effect only when the source stops transmitting under old keys, including previously protected copies still queued for transmission.
+
+Because FC_ANNOUNCE, FC_STATE, and FC_KEY use independent sequence numbers and each endpoint chooses its own FC_STATE sequence number ({{fc-state-frame}}), a delayed FC_STATE(JOIN) or FC_STATE(LISTEN) cannot by itself identify the installed FC_KEY generation. Readiness could be confirmed by treating the FC_KEY sequence number as a key epoch -- either over an authenticated application exchange or echoed in a future FC_STATE(LISTEN) extension -- so the source accepts LISTEN only for the expected epoch. The choice of signaling, along with short-header Key Phase bit and header-protection handling across key cutover, remains open.
 
 # New Frames {#sec-frames}
 
@@ -547,11 +554,11 @@ All frames defined in this document MUST only be sent in 1-RTT packets.
 
 If an endpoint receives a flexicast-specific frame in a different packet type, it MUST close the connection with an error of type FRAME_ENCODING_ERROR.
 
-Receipt of flexicast-specific frames related to a Flexicast Flow ID that is not unknown by endpoint MUST be treated as a connection error of type FC_PROTOCOL_VIOLATION.
+Frame-format, role, and field-validation errors in this section take precedence over state- and sequence-based ignore rules. Receipt of an FC_STATE or FC_KEY frame for a Flexicast Flow ID that has never been announced on that connection MUST be treated as a connection error of type FC_PROTOCOL_VIOLATION, except when silently ignored after flow retirement or withdrawal below.
 
-If an endpoint receives a flexicast-specific frame with a Flexicast Flow ID that it cannot process anymore (e.g., the multicast flow might have been abandoned), it MUST silently ignore the frame.
+If an endpoint receives an otherwise valid flexicast-specific frame with a Flexicast Flow ID that it cannot process anymore (e.g., after leaving or when the multicast flow has been withdrawn or abandoned), it MUST silently ignore the frame.
 
-The new frames introduced below are for control-specific purpose only, and MUST NOT be sent on the Multicast flow. Receipt of any of the following frames on the Multicast flow MUST be trated as a connection error of type FC_PROTOCOL_VIOLATION.
+The new frames introduced below are for control-specific purpose only, and MUST NOT be sent on the Multicast flow. Because the Multicast flow is unidirectional from source to receivers and shares its protection key across the group, a source MUST silently discard any packet received on or protected under a Multicast flow without attributing it to or closing any receiver's unicast connection, and unless source authentication is in use, a receiver that detects a prohibited or malformed frame on the Multicast flow SHOULD isolate the error to that flow (for example, by discarding the packet without acknowledging it in PATH_ACK, or leaving the flow) rather than closing the unicast connection ({{sec-forged-multicast}}). For packets received on a multicast flow without source authentication, these rules take precedence over connection-closing frame and transport error rules in {{QUIC-TRANSPORT}}, {{MULTIPATH-QUIC}}, and this document. The complete set of QUIC frames permitted on a multicast flow remains to be specified.
 
 ## FC_ANNOUNCE frame {#fc-announce-frame}
 
@@ -591,7 +598,7 @@ Group IP: Either an IP multicast address or the address of the receiver.
 
 UDP Port: The UDP destination port.
 
-Ack delay timer: A 64-bit unsigned integer containing the delay, in ms, between two acknowledgments from a receiver.
+Ack delay timer: A 64-bit unsigned integer containing the maximum delay, in ms, from the first unacknowledged ack-eliciting packet before a receiver sends a PATH_ACK. A receiver MAY send acknowledgments earlier. When both this timer and the receiver's max_ack_delay transport parameter (or its default value when omitted; {{Section 18.2 of QUIC-TRANSPORT}}) apply, the receiver MUST use the earlier deadline.
 
 FC_ANNOUNCE frames are ack-eliciting. If a packet containing an FC_ANNOUNCE frame is considered lost, the peer SHOULD repeat it.
 
@@ -630,9 +637,9 @@ Sequence number: The monotically increasing sequence number related to the adver
 
 Action: The bit-encoded action, defined in Section {{fc-state-action}}.
 
-FC_STATE frames are ack-eliciting. If a packet containing an FC_STATE frame is considered lost, the peer SHOULD repeat it.
+FC_STATE frames are ack-eliciting. If a packet containing an FC_STATE frame is considered lost, the sender SHOULD repeat it with its original Sequence number while that frame still reflects the sender's current state for the flow, and MUST NOT repeat an FC_STATE frame superseded by a newer transition (including a source FC_STATE(LEAVE) after accepting a newer FC_STATE(JOIN)).
 
-For a given Multicast flow (i.e., identical Flexicast Flow ID), both endpoints use their own Sequence number.
+For a given Multicast flow (i.e., identical Flexicast Flow ID), both endpoints use their own Sequence number. An endpoint MUST ignore an FC_STATE frame with a Sequence number less than or equal to the highest Sequence number it has already processed from that peer for the same Flexicast Flow ID, so that reordered frames (for example, a JOIN arriving after a later LEAVE) do not revert state. Conversely, if a source receives an FC_STATE(JOIN) with a higher Sequence number from a receiver it still considers joined or listening (for example, reordered ahead of an earlier FC_STATE(LEAVE) that will subsequently be ignored), it MUST first apply LEAVE processing to retire the prior membership's active listening and feedback state ({{sec-leave}}, {{sec-reliability}}) and then process the frame as a fresh join requiring FC_KEY and a new FC_STATE(LISTEN) ({{sec-join-fc-flow}}). Because a source FC_STATE(LEAVE) uses the source's own Sequence number and carries no membership identifier, a higher-sequence source FC_STATE(LEAVE) ends whichever joined or joining membership (Joined, needs key; Joined; or Ready to listen) the receiver currently holds upon receipt (and makes no state change in Aware, unjoined beyond recording the Sequence number); when a source FC_STATE(LEAVE) ends a joined or joining state, the receiver MUST also send FC_STATE(LEAVE) with a higher Sequence number so any crossed in-flight FC_STATE(JOIN) or FC_STATE(LISTEN) cannot leave the source joined, while carrying an explicit target-membership identifier in FC_STATE(LEAVE) remains open for a future extension. Loss of an unsuperseded FC_STATE or FC_KEY frame is recovered by retransmitting the lost frame with its original sequence number rather than issuing a new FC_STATE(JOIN).
 
 A receiver sending an FC_STATE frame informs the source of its status regarding the Multicast flow indicated by the Flexicast Flow ID.
 The source MAY also send FC_STATE frames to a receiver to unilaterally change the status of the receiver within the Multicast flow indicated by the Flexicast Flow ID.
@@ -677,24 +684,24 @@ Length: An 8-bit unsigned integer containing the length of the Flexicast Flow ID
 
 Flexicast Flow ID: The Flexicast Flow ID of the Multicast flow that this frame relates to.
 
-Sequence number: The monotically increasing sequence number related to the advertised Flexicast Flow ID.
+Sequence number: The monotically increasing sequence number related to the advertised Flexicast Flow ID (see {{sec-key-update}}).
 
-Packet number: The first packet number that the receiver must receive with this key,
+Packet number: The lowest packet number that the receiver accepts with this key.
 
-Key length: A var-int indicating the length of the security key.
+Key length: A var-int indicating the length in octets of the group traffic secret. Once Algorithm is validated ({{fc-key-algorithm}}), a length that does not match the hash length of the selected cipher suite MUST be treated as a connection error of type FRAME_ENCODING_ERROR.
 
-Key: Byte-sequence of the decryption key of the Multicast flow.
+Key: Byte-sequence of the group traffic secret used to derive packet and header protection keys for the Multicast flow.
 
-Algorithm: The bit-encoded algorithm used for decryption, defined in Section {{fc-key-algorithm}}.
+Algorithm: The numeric 16-bit TLS 1.3 cipher suite identifier used with the group traffic secret ({{fc-key-algorithm}}), zero-extended and encoded as a 64-bit unsigned integer in network byte order.
 
-FC_KEY frames are ack-eliciting. If a packet containing an FC_STATE frame is considered lost, the peer SHOULD repeat it.
+FC_KEY frames are ack-eliciting. If a packet containing an FC_KEY frame is considered lost, the source SHOULD repeat it.
 
-The source MAY send new FC_KEY frames with an increased sequence number to notify a new decryption key.
+The source MAY send new FC_KEY frames with an increased sequence number to distribute a new group traffic secret.
 This mechanism can be used to provide backward and forward secrecy with dynamic Flexicast groups.
 
 ### FC_KEY algorithms {#fc-key-algorithm}
 
-The algorithms and their encoding follow {{RFC8446}} and {QUIC-TLS}.
+Cipher suite identifiers are defined in {{RFC8446}}. Packet and header protection use the algorithms specified by {{Section 5 of QUIC-TLS}} for the selected suite. Unless another negotiated extension permits additional suites, any unrecognized identifier or identifier not permitted by {{Section 5 of QUIC-TLS}} (including non-zero upper 48 bits) MUST be treated as a connection error of type FC_PROTOCOL_VIOLATION; if an FC_KEY frame is not ignored under {{sec-key-update}} and its permitted suite is not implemented by the receiver, the receiver SHOULD leave the flow using FC_STATE(LEAVE) (without advancing its accepted FC_KEY sequence number) rather than closing the unicast connection.
 TODO: expand this section.
 
 # Discussion {#sec-further}
@@ -712,13 +719,15 @@ proposed techniques to add Forward Erasure Correction to QUIC {{QUIRL}}, {{rQUIC
 {{I-D.draft-michel-quic-fec}}. FEC can be sent a priori to enable receivers
 to recover from different packet losses without having to wait for retransmissions or
 a posteriori by sending a repair symbol that enables different receivers to recover
-different lost frames.
+different lost frames. When FEC or application-layer recovery is used, packet-level PATH_ACK feedback remains separate from object recovery so that recovered payloads do not mask genuine packet gaps.
+
+Alternatively, Forward Erasure Correction can be layered above QUIC without introducing new transport frame types by carrying systematic source and parity symbols (using fixed-rate block or rateless codes) in DATAGRAM frames {{RFC9221}} across the multicast flow and DATAGRAM-capable unicast paths, while coordinating recovery over typed application streams on each receiver's authenticated unicast connection. Shared multicast DATAGRAM symbols require negotiated {{RFC9221}} support and must be sized so the encoded DATAGRAM frame fits within the smallest max_datagram_frame_size and the enclosing QUIC packet and IP/UDP headers fit within the smallest path MTU across active flow members, serving non-DATAGRAM receivers over unicast streams and smaller-limit DATAGRAM receivers over unicast streams or smaller unicast DATAGRAM symbols. Those streams can negotiate coding capabilities, signal block boundaries and delivery deadlines even when trailing source symbols are lost, request repairs by missing symbol index or required rateless degrees of freedom, advance rolling checkpoints when full reliability is needed, and retire expired unrecovered objects under bounded recovery. A source receiving a unicast request for additional repair symbols can send fresh symbols on the multicast flow, allowing other receivers with losses in the same coding block to use them as well. Keeping the shared-key multicast flow restricted to DATAGRAM packets avoids exposing QUIC stream state to group-key forgery ({{sec-forged-multicast}}), allows expired objects to be skipped without head-of-line blocking, and preserves the separation between wire-level PATH_ACK telemetry and object recovery without dedicated transport-layer recovery frames.
 
 This version of Flexicast QUIC uses a key shared between the source and all receivers
 to authenticate and encrypt the data sent by the source over the multicast tree.
 A malicious receiver who has received the shared key could inject fake data over
 the multicast tree provided that it can spoof the IP address of the source. Techniques
-have been proposed to authenticate the frames sent by the source {{I-D.draft-krose-multicast-security}}.
+have been proposed to authenticate the frames or packets sent by the source (such as unicast-anchored packet integrity hashes {{I-D.jholland-quic-multicast-09}} or asymmetric source authentication {{I-D.ietf-mboned-multicast-security}}).
 Subsequent documents will detail how Flexicast QUIC can be extended to support such
 techniques.
 
@@ -733,7 +742,7 @@ uses a variant of the CUBIC congestion control.
 
 # Security Considerations
 
-This section highlights security considerations when operating a Flexicast QUIC communication between a single source and multiple receivers. Since a unique multicast flow is shared among multiple receivers, additional threats must be addresses compared to a one-to-one (Multipath) QUIC connection. The security considerations when falling-back on unicast are similar to {{Section 10 of MULTIPATH-QUIC}}.
+This section highlights security considerations when operating a Flexicast QUIC communication between a single source and multiple receivers. Since a unique multicast flow is shared among multiple receivers, additional threats must be addresses compared to a one-to-one (Multipath) QUIC connection (including group-key insider forgery and local-network subscription exposure via IGMP/MLD; see {{I-D.ietf-mboned-multicast-security}}). The security considerations when falling-back on unicast are similar to {{Section 7 of MULTIPATH-QUIC}}.
 
 TODO: this section will be expanded in future versions of this document.
 
@@ -745,6 +754,10 @@ I don't think there is any problem since the secrets are sent through a secure c
 ## Malicious Receivers in a Flexicast Flow
 
 Malicious receivers may listen to a multicast flow in the presence of healthy receivers. This has several impacts that are addressed in this section.
+
+### Forged or Malformed Multicast Packets {#sec-forged-multicast}
+
+Because the multicast flow key is shared among all receivers, a malicious member can inject packets that pass AEAD authentication -- forging payloads, consuming packet numbers so genuine packets appear duplicated, carrying malformed or disallowed frames, or spoofing another receiver toward the source. Sources therefore discard packets received under a multicast flow and, unless source authentication is in use, receivers isolate multicast-flow frame errors to that flow rather than closing any unicast connection, as specified in {{sec-frames}}.
 
 ### Cycling Between Joins and Leaves
 
