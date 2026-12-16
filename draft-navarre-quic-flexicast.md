@@ -435,9 +435,8 @@ Receivers leave a multicast flow by sending an FC_STATE frame with the LEAVE act
 Upon reception of this frame, the Flexicast QUIC source MUST remove the receiver
 from the members of the multicast flow, and it MAY continue transmitting data through the unicast path
 with the receiver; the source MAY also decide to close the connection with the receiver, depending on the application.
-The receiver MUST drop any path state for the multicast flow regarding this multicast flow.
-The finite-state machine on the receiver-side MUST be reset to the same state as when it received
-the FC_ANNOUNCE for the first time.
+The receiver MUST stop sending PATH_ACK frames for this multicast flow, drop its active key, packet-number, replay, and ECN counter state, and apply the agreed LEAVE lifecycle for its feedback Path ID binding ({{sec-reliability}}), while retaining monotonic sequence-number tracking ({{sec-key-update}}, {{fc-announce-frame}}, {{fc-state-frame}}) and retired Path IDs.
+The finite-state machine on the receiver-side MUST return to the Aware, unjoined state.
 
 A receiver that previously left a multicast flow MAY attempt to join again the same flow, or another flow by
 restarting the phases from {{sec-join-fc-flow}}.
@@ -463,12 +462,15 @@ This document does not modify the reliability mechanism defined in {{RFC9002}} f
 
 Receivers regularly send PATH_ACK frames back to the source on their unicast path. Receivers MUST send PATH_ACK frames for packets received on the multicast flow on their unicast path with the source.
 Receivers MUST NOT send PATH_ACK frames on the multicast flow; because the multicast flow is unidirectional and uses a shared group key that cannot authenticate a specific sender, a Flexicast QUIC source MUST silently discard any packet received on or protected under a multicast flow rather than closing any receiver's unicast connection ({{sec-frames}}).
-The PATH_ACK frames sent by the receivers on their unicast path include the `path_id` field to refer to the multicast flow.
+On each receiver's unicast connection, the peers need an unambiguous binding from the Path ID carried in PATH_ACK to the advertised Flexicast Flow ID. The Flexicast Flow ID can be up to 20 octets, whereas the Path ID is numeric and subject to the limits in {{MULTIPATH-QUIC}}. Different receivers can use different Path IDs for the same multicast flow. On LEAVE, the receiver stops sending PATH_ACK frames for that flow and the source ignores PATH_ACK frames received while the receiver is unjoined; as part of the binding agreement, both peers MUST apply the same LEAVE policy -- either retiring the Path ID binding on LEAVE (binding a fresh Path ID on rejoin) or keeping it reserved exclusively to that Flexicast Flow ID until the flow is withdrawn (ignoring pre-rejoin feedback). Withdrawing a flow retires its binding, and delayed feedback for a retired binding MUST NOT be credited to any flow.
+
+Whether the binding is agreed via an application control exchange on the authenticated unicast connection or via a future transport extension (for example, a client-proposed Path ID in FC_STATE(JOIN) confirmed in FC_KEY), both peers reserve a fresh, nonzero Path ID within current limits ({{Section 2.1 of MULTIPATH-QUIC}} and {{Section 4.6 of MULTIPATH-QUIC}}) before using it in PATH_ACK, exclude it from unicast paths and other flows, and never reuse a retired Path ID on that connection. How peers negotiate and encode this binding remains open.
 
 A major change between {{RFC9002}}, and to some extent {{MULTIPATH-QUIC}} is that a Flexicast QUIC source receives
 acknowledgments from multiple receivers for the same data.
-A Flexicast QUIC source must wait for the acknowledgment from all receivers listening to the multicast flow before releasing state for the transmitted data.
-An acknowledgment-aggregation mechanism MUST be implemented, at least on the Flexicast QUIC source, to advance its state when all members of the multicast flow sent PATH_ACK frames to acknowledge data sent on the multicast flow.
+For each packet, the source MUST aggregate acknowledgments over the set of intended receivers active at transmission time. An acknowledgment from one receiver credits only that receiver, and a later join creates no obligation to acknowledge earlier packets.
+If a flow carries reliable frames, the source remains responsible for their delivery from the joining receiver's advertised FC_KEY packet number, including frames sent before the source receives FC_STATE(LISTEN) ({{sec-join-fc-flow}}). The source can deliver those frames on the receiver's unicast path.
+When a receiver leaves, the source can retire its pending group acknowledgment. If the unicast connection continues, the source still retains any reliable frame data needed for recovery on that connection.
 
 Bottleneck or malicious receivers may slow down, and even block the transmission of data, thus impacting the quality of service for other receivers.
 Similarly to {{RFC9002}}, a Flexicast QUIC source may decide to stop the communication with a specific receiver if it does
@@ -493,6 +495,8 @@ Since the Flexicast QUIC source can unilaterally evict such receivers, it can ad
 
 A mix of both approaches is also possible. A Flexicast QUIC source may expose multiple multicast flow, each operating at different bit-rate windows. For example, a first window would operate at a minimum bit-rate of 2 Mbps and a maximum bit-rate of 5 Mbps; another multicast flow would operate between 5 Mbps and 10 Mbps,...
 Receivers falling below the 2 Mbps bit-rate SHOULD be evicted from flexicast delivery; a Flexicast QUIC source MAY decide to continue the delivery through the unicast path.
+
+For replicated packets, the source SHOULD measure RTT from when it submitted the reporting receiver's copy rather than packet creation or an earlier copy's send time, as local queue blocking can separate copies; for native IP multicast, one submission time applies to all receivers. Similarly, ECN counts in PATH_ACK frames MUST be evaluated per receiver, as paths to different receivers can mark or bleach ECN differently: a receiver initializes its ECN counters for a multicast flow to zero upon joining, accumulates them monotonically across FC_KEY rotations for the duration of that uninterrupted membership (matching the continuous packet number sequence in {{sec-key-update}}, bounded by packets sent since that membership's initial FC_KEY packet number), and resets them on LEAVE.
 
 # Flow Control
 
@@ -593,7 +597,7 @@ Group IP: Either an IP multicast address or the address of the receiver.
 
 UDP Port: The UDP destination port.
 
-Ack delay timer: A 64-bit unsigned integer containing the delay, in ms, between two acknowledgments from a receiver.
+Ack delay timer: A 64-bit unsigned integer containing the maximum delay, in ms, from the first unacknowledged ack-eliciting packet before a receiver sends a PATH_ACK. A receiver MAY send acknowledgments earlier. When both this timer and the receiver's max_ack_delay transport parameter (or its default value when omitted; {{Section 18.2 of QUIC-TRANSPORT}}) apply, the receiver MUST use the earlier deadline.
 
 FC_ANNOUNCE frames are ack-eliciting. If a packet containing an FC_ANNOUNCE frame is considered lost, the peer SHOULD repeat it.
 
