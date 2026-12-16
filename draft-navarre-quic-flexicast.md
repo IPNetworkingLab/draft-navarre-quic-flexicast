@@ -65,6 +65,7 @@ informative:
   I-D.ietf-mboned-multicast-security:
   RFC4654:
   RFC9002:
+  RFC9221:
 
 --- abstract
 
@@ -499,9 +500,8 @@ When local queuing or pacing can separate replicated packet copies in time, the 
 # Flow Control
 
 Similarly to the congestion control, an aggregated flow control mechanism extends the standard QUIC flow control mechanism from {{QUIC-TRANSPORT}}.
-The multicast flow MUST respect the flow control limits of active members.
-Receivers actively listening to the multicast flow MUST send MAX_DATA and MAX_STREAM_DATA on their unicast path, similarly to {{QUIC-TRANSPORT}}.
-The multicast flow aggregates all flow control limits from active members and MUST set its limits to the minimum among all limits from the receivers.
+When a multicast flow carries STREAM frames, it MUST respect the flow control limits of active members, receivers actively listening to the multicast flow MUST send MAX_DATA and MAX_STREAM_DATA on their unicast path, similarly to {{QUIC-TRANSPORT}}, and the multicast flow aggregates all flow control limits from active members and MUST set its limits to the minimum among all limits from the receivers.
+Multicast flows restricted to DATAGRAM frames {{RFC9221}} do not consume stream flow control and need not aggregate MAX_DATA or MAX_STREAM_DATA.
 
 To ensure that the flow control does not violates any limit, the flow control MAY use values from different active receivers to update its flow control limits.
 For example with three receivers `R0`, `R1`, and `R2`, the multicast flow may update its max data using the value advertised by `R0`, its max stream data for stream id X using the value advertised by `R1`, and its max stream data for stream id Y using the value advertised by `R2`.
@@ -716,7 +716,9 @@ proposed techniques to add Forward Erasure Correction to QUIC {{QUIRL}}, {{rQUIC
 {{I-D.draft-michel-quic-fec}}. FEC can be sent a priori to enable receivers
 to recover from different packet losses without having to wait for retransmissions or
 a posteriori by sending a repair symbol that enables different receivers to recover
-different lost frames.
+different lost frames. When FEC or application-layer recovery is used, packet-level PATH_ACK feedback remains separate from object recovery so that recovered payloads do not mask genuine packet gaps.
+
+Alternatively, Forward Erasure Correction can be layered above QUIC without new transport frame types by carrying systematic source and repair symbols in DATAGRAM frames {{RFC9221}} on the multicast flow (and DATAGRAM-capable unicast paths), while coordinating coding capabilities, repair requests, confirmed delivery, or bounded-recovery object retirement over each receiver's authenticated unicast stream. Shared multicast DATAGRAM frames must be sized so the encoded frame fits within each active flow member's max_datagram_frame_size and the enclosing QUIC packet and IP/UDP headers fit within each active member's path MTU, serving non-DATAGRAM or smaller-limit receivers over unicast streams, smaller unicast DATAGRAM symbols, or a smaller-MTU flow. Unicast repair requests can trigger fresh multicast repair symbols usable by other receivers with losses in the same block. Restricting the shared-key multicast flow to DATAGRAM packets avoids exposing QUIC stream state to group-key forgery ({{sec-forged-multicast}}), allows expired objects to be skipped without head-of-line blocking, and preserves the separation between wire-level PATH_ACK telemetry and application-layer object recovery.
 
 This version of Flexicast QUIC uses a key shared between the source and all receivers
 to authenticate and encrypt the data sent by the source over the multicast tree.
