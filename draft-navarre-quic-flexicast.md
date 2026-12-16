@@ -386,7 +386,7 @@ withdraw    +----|Joined, needs key|-----------------------------+
 FC_ANNOUNCE |    .-----------------.                             |
             |             |                                      |
             |             | Receives FC_KEY frame                |
-            |             | with master secret                   |
+            |             | with group traffic secret            |
             |             v                                      |
             |    .-----------------.                             |
             +----|      Joined     |-----------------------------+
@@ -401,10 +401,10 @@ FC_ANNOUNCE |    .-----------------.                             |
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 {: #fig-join-fsm title="Receiver-side finite-state machine for a given multicast flow ID"}
 
-Upon reception of an FC_STATE frame with the JOIN action, the source sends an FC_KEY frame, containing the TLS master secret that will be used to derive the set of keys necessary for the receiver to decrypt packets
+Upon reception of an FC_STATE frame with the JOIN action, the source sends an FC_KEY frame, containing the group traffic secret that will be used to derive the set of keys necessary for the receiver to decrypt packets
 received on the multicast flow.
 The frame contains an indication on the current packet number sequence such that the receiver can correctly reconstitute the full packet number when receiving a QUIC packet on the flexicast flow
-The receiver SHOULD NOT process packets with a lower packet number, and applications SHOULD transmit through the unicast path any application data required for the receiver to correctly process subsequent packets received on the multicast flow ID.
+The receiver MUST NOT process packets with a lower packet number under that key, and applications SHOULD transmit through the unicast path any application data required for the receiver to correctly process subsequent packets received on the multicast flow ID.
 Starting from the advertised first packet number of interest, the source MUST retransmit on any path any lost reliable frames.
 
 Once the receiver received the FC_KEY frame and its underlying multicast network is ready to receive packets on the multicast flow, it sends an FC_STATE frame to the source with the LISTEN action.
@@ -520,9 +520,8 @@ Because the multicast flow is shared among multiple receivers, this document mod
 
 This document extends the design from {{MULTIPATH-QUIC}} by requiring that all multicast flows use different TLS protection keys. Of course, these protections keys MUST be different from the protection keys derived during the handshake between the source and any receiver.
 
-For each multicast flow, the Flexicast QUIC source derives new random TLS keys that will be used to encrypt and decrypt the packets.
-The Flexicast QUIC source MUST derive these keys randomly, simulating a QUIC connection establishment alone.
-The master secret and used algorithm is sent through the FC_KEY frame ({{fc-key-frame}}) on the unicast path to receivers joining a multicast flow. The master secret and algorithm are used to derive the TLS decryption keys on the receivers.
+For each multicast flow, the Flexicast QUIC source generates a fresh random group traffic secret to derive the keys that will be used to encrypt and decrypt the packets.
+This group traffic secret and cipher suite identifier are sent through the FC_KEY frame ({{fc-key-frame}}) on the unicast path to receivers joining a multicast flow, and are used with the {{QUIC-TLS}} key schedule ("quic key", "quic iv", and "quic hp") to derive packet and header protection keys on the receivers.
 
 Since no explicit path probing phase is used in Flexicast QUIC, the receiver can use the dedicated protection key context whenever receiving a packet from the multicast flow directly after receiving the FC_KEY frame from the source.
 
@@ -534,9 +533,15 @@ A multicast flow is shared among multiple receivers simultaneously, thus requiri
 However, since each multicast flow uses its own set of TLS keys, the computation of the Nonce is decorelated between any pair of multicast flows, and between any multicast flow and any unicast path with a receiver. It is therefore not mandatory anymore to use the Path ID to ensure the uniqueness of the Nonce.
 As such, this document removes the Path ID from the computation of the Nounce when sending packets on the multicast flows.
 
-## Key Update
+## Key Update {#sec-key-update}
 
-TODO in a future version of the draft.
+For a given Flexicast Flow ID, the source increases the FC_KEY sequence number on rotation and continues the flow's packet number sequence so packet numbers are never reused and delayed PATH_ACK frames remain unambiguous. For an announced flow (after validating the frame under {{sec-frames}} and {{fc-key-frame}}), a receiver MUST ignore FC_KEY frames received in the Aware, unjoined state (or after withdrawal); while in Joined or Ready to listen, it MUST ignore older generations and MUST preserve its packet-number and replay state on duplicate FC_KEY frames. On leaving a flow ({{sec-leave}}), it drops its active key, packet-number, and replay state, but MUST retain the highest accepted FC_KEY sequence number for that Flow ID and ignore lower generations on a subsequent join.
+
+A source could rotate the key on rejoin and signal the expected generation for that join; if two joins share a generation, how the receiver distinguishes a delayed FC_KEY's packet-number floor from the current join's floor (avoiding replay of prior-membership packets after replay state was dropped) remains open.
+
+To exclude a departing member, the source distributes a fresh group traffic secret only to remaining authorized members; exclusion takes effect only when the source stops transmitting under old keys, including previously protected copies still queued for transmission.
+
+Because FC_ANNOUNCE, FC_STATE, and FC_KEY use independent sequence numbers and each endpoint chooses its own FC_STATE sequence number ({{fc-state-frame}}), a delayed FC_STATE(JOIN) or FC_STATE(LISTEN) cannot by itself identify the installed FC_KEY generation. Readiness could be confirmed by treating the FC_KEY sequence number as a key epoch -- either over an authenticated application exchange or echoed in a future FC_STATE(LISTEN) extension -- so the source accepts LISTEN only for the expected epoch. The choice of signaling, along with short-header Key Phase bit and header-protection handling across key cutover, remains open.
 
 # New Frames {#sec-frames}
 
@@ -674,24 +679,24 @@ Length: An 8-bit unsigned integer containing the length of the Flexicast Flow ID
 
 Flexicast Flow ID: The Flexicast Flow ID of the Multicast flow that this frame relates to.
 
-Sequence number: The monotically increasing sequence number related to the advertised Flexicast Flow ID.
+Sequence number: The monotically increasing sequence number related to the advertised Flexicast Flow ID (see {{sec-key-update}}).
 
-Packet number: The first packet number that the receiver must receive with this key,
+Packet number: The lowest packet number that the receiver accepts with this key.
 
-Key length: A var-int indicating the length of the security key.
+Key length: A var-int indicating the length in octets of the group traffic secret. Once Algorithm is validated ({{fc-key-algorithm}}), a length that does not match the hash length of the selected cipher suite MUST be treated as a connection error of type FRAME_ENCODING_ERROR.
 
-Key: Byte-sequence of the decryption key of the Multicast flow.
+Key: Byte-sequence of the group traffic secret used to derive packet and header protection keys for the Multicast flow.
 
-Algorithm: The bit-encoded algorithm used for decryption, defined in Section {{fc-key-algorithm}}.
+Algorithm: The numeric 16-bit TLS 1.3 cipher suite identifier used with the group traffic secret ({{fc-key-algorithm}}), zero-extended and encoded as a 64-bit unsigned integer in network byte order.
 
 FC_KEY frames are ack-eliciting. If a packet containing an FC_KEY frame is considered lost, the source SHOULD repeat it.
 
-The source MAY send new FC_KEY frames with an increased sequence number to notify a new decryption key.
+The source MAY send new FC_KEY frames with an increased sequence number to distribute a new group traffic secret.
 This mechanism can be used to provide backward and forward secrecy with dynamic Flexicast groups.
 
 ### FC_KEY algorithms {#fc-key-algorithm}
 
-The algorithms and their encoding follow {{RFC8446}} and {{QUIC-TLS}}.
+Cipher suite identifiers are defined in {{RFC8446}}. Packet and header protection use the algorithms specified by {{Section 5 of QUIC-TLS}} for the selected suite. Unless another negotiated extension permits additional suites, any unrecognized identifier or identifier not permitted by {{Section 5 of QUIC-TLS}} (including non-zero upper 48 bits) MUST be treated as a connection error of type FC_PROTOCOL_VIOLATION; if an FC_KEY frame is not ignored under {{sec-key-update}} and its permitted suite is not implemented by the receiver, the receiver SHOULD leave the flow using FC_STATE(LEAVE) (without advancing its accepted FC_KEY sequence number) rather than closing the unicast connection.
 TODO: expand this section.
 
 # Discussion {#sec-further}
