@@ -1,6 +1,6 @@
 {
   "magic": "E!vIA5L86J2I",
-  "timestamp": "2026-12-15T17:38:20.501533+00:00",
+  "timestamp": "2026-12-17T03:54:38.276025+00:00",
   "repo": "IPNetworkingLab/draft-navarre-quic-flexicast",
   "labels": [
     {
@@ -170,6 +170,32 @@
       "mergeCommit": {
         "oid": "e845da166890cf831bf7d6ad12d7b45af43f90c9"
       },
+      "comments": [],
+      "reviews": []
+    },
+    {
+      "number": 5,
+      "id": "PR_kwDOKWZDcM8AAAABXRDIvA",
+      "title": "Clarify Flexicast membership, keys, feedback, references, and above-QUIC FEC",
+      "url": "https://github.com/IPNetworkingLab/draft-navarre-quic-flexicast/pull/5",
+      "state": "OPEN",
+      "author": "sleepybishop",
+      "authorAssociation": "NONE",
+      "assignees": [],
+      "labels": [],
+      "body": "Proposed clarifications and reference updates on top of `-03` (`draft-navarre-quic-flexicast.md`):\n\n- Update references to RFC 10069 (Multipath QUIC), `draft-jholland-quic-multicast-09`, and `draft-ietf-mboned-multicast-security`, and fix minor citation/copy-paste issues.\n- Clarify `FC_STATE` ordering/rejoins/source `LEAVE`, frame-validation precedence, withdrawal/leave FSM transitions, and multicast-flow error isolation.\n- Specify `QUIC-TLS` group traffic secret derivation, `FC_KEY` algorithm/length validation, and key updates (`sec-key-update`).\n- Clarify `Path ID` to `Flexicast Flow ID` bindings, active-member `PATH_ACK` aggregation, `Ack delay timer` capping, per-copy RTT timing, and ECN counter lifetime.\n- Outline an above-QUIC FEC approach using RFC 9221 `DATAGRAM` frames coordinated over unicast streams.\n\n\nThese changes are informed from my own experience in integrating Flexicast into [qlinq](https://github.com/sleepybishop/qlinq)",
+      "createdAt": "2026-12-16T02:09:41Z",
+      "updatedAt": "2026-12-16T02:14:21Z",
+      "baseRepository": "IPNetworkingLab/draft-navarre-quic-flexicast",
+      "baseRefName": "main",
+      "baseRefOid": "ada3ea62a11567a9af720a32030f205f402278aa",
+      "headRepository": "sleepybishop/draft-navarre-quic-flexicast",
+      "headRefName": "suggestions",
+      "headRefOid": "954ebb5bd5ba1f65947e3fc2d8c65ff07856a5aa",
+      "closedAt": null,
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeCommit": null,
       "comments": [],
       "reviews": []
     }
