@@ -189,6 +189,7 @@ we call a multicast flow. A multicast flow is a unidirectional multipath path fr
 to a group of receivers. An important characteristic of a multicast flow is that
 all the packets sent by the source over this flow are secured using keys that are
 shared between the source and the receivers attached to the multicast flow.
+Throughout this document, "Flexicast QUIC source" is a logical role: implementations MAY separate multicast packet emission from unicast control, keying, and feedback termination across coordinated hosts or relays sharing flow and key state without changing the wire protocol.
 
 The source advertises the existence of a multicast flow through the FC_ANNOUNCE frame, which is sent on the unicast path with the receiver.
 This frame contains flow-specific information, such as the destination UDP port and IP address used by the source to send the packets, and the Flexicast Flow ID, i.e., the equivalent of the Connection ID for the multicast flow.
@@ -219,6 +220,7 @@ send a copy of this packet to all receivers, e.g. using system calls such as sen
 In this case, the source maintains a multicast flow where it replicates each packet
 towards each receiver. It also sends an FC_ANNOUNCE frame to advertise the multicast flow,
 using the receiver's IP address as a destination instead of a multicast address.
+A source MAY also deliver packets protected under an already-announced multicast flow to individual members via unicast replication over their existing unicast 4-tuple (demultiplexed by Flexicast Flow ID) without issuing a new per-receiver FC_ANNOUNCE.
 
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 +----------------------------------------+
@@ -349,6 +351,7 @@ The FC_ANNOUNCE frame also contains the source address, destination address and 
 multicast flow. If the destination address is an IP multicast address, then the multicast flow uses an IP multicast
 tree and the receiver MUST join this tree and listen to the specified UDP port number. If the destination address is the
 unicast IP address of the receiver, then the receiver MUST listen to the specified UDP port number on this address.
+A joined receiver that can demultiplex the Flexicast Flow ID on its existing unicast socket MAY also accept packets protected under that flow delivered via unicast replication over its unicast 4-tuple without a separate unicast-addressed FC_ANNOUNCE.
 _TBD: how to avoid collision with an already bound UDP destination port._
 
 The source MAY advertise multiple distinct multicast flows to a given receiver, i.e., multicast flows with
