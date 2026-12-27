@@ -1,6 +1,6 @@
 {
   "magic": "E!vIA5L86J2I",
-  "timestamp": "2026-12-24T04:07:16.492826+00:00",
+  "timestamp": "2026-12-27T03:26:33.397665+00:00",
   "repo": "IPNetworkingLab/draft-navarre-quic-flexicast",
   "labels": [
     {
@@ -183,15 +183,15 @@
       "authorAssociation": "NONE",
       "assignees": [],
       "labels": [],
-      "body": "Proposed clarifications and reference updates on top of `-03` (`draft-navarre-quic-flexicast.md`):\n\n- Update references to RFC 10069 (Multipath QUIC), `draft-jholland-quic-multicast-09`, and `draft-ietf-mboned-multicast-security`, and fix minor citation/copy-paste issues.\n- Clarify `FC_STATE` ordering/rejoins/source `LEAVE`, frame-validation precedence, withdrawal/leave FSM transitions, and multicast-flow error isolation.\n- Specify `QUIC-TLS` group traffic secret derivation, `FC_KEY` algorithm/length validation, and key updates (`sec-key-update`).\n- Clarify `Path ID` to `Flexicast Flow ID` bindings, active-member `PATH_ACK` aggregation, `Ack delay timer` capping, per-copy RTT timing, and ECN counter lifetime.\n- Outline an above-QUIC FEC approach using RFC 9221 `DATAGRAM` frames coordinated over unicast streams.\n\n\nThese changes are informed from my own experience in integrating Flexicast into [qlinq](https://github.com/sleepybishop/qlinq)",
+      "body": "Proposed clarifications and reference updates on top of `-03` (`draft-navarre-quic-flexicast.md`):\n\n- Update references to RFC 10069 (Multipath QUIC), `draft-jholland-quic-multicast-09`, and `draft-ietf-mboned-multicast-security`, and fix minor citation/copy-paste issues.\n- Clarify `FC_STATE` ordering/rejoins/source `LEAVE`, frame-validation precedence, withdrawal/leave FSM transitions, and multicast-flow error isolation.\n- Specify `QUIC-TLS` group traffic secret derivation, `FC_KEY` algorithm/length validation, and key updates (`sec-key-update`).\n- Clarify `Path ID` to `Flexicast Flow ID` bindings, reliable-frame vs. `DATAGRAM`-only `PATH_ACK` aggregation, `Ack delay timer` decoupling from unicast `max_ack_delay`, per-copy RTT timing, and ECN counter lifetime.\n- Scope stream flow control to `STREAM`-carrying flows and outline an above-QUIC FEC approach using RFC 9221 `DATAGRAM` frames coordinated over unicast streams.\n- Clarify that the Flexicast QUIC source is a logical role (allowing split emitters/control servers/relays) and allow transparent unicast replication over an existing unicast 4-tuple without re-announcing.\n",
       "createdAt": "2026-12-16T02:09:41Z",
-      "updatedAt": "2026-12-16T02:14:21Z",
+      "updatedAt": "2026-12-26T16:46:29Z",
       "baseRepository": "IPNetworkingLab/draft-navarre-quic-flexicast",
       "baseRefName": "main",
       "baseRefOid": "ada3ea62a11567a9af720a32030f205f402278aa",
       "headRepository": "sleepybishop/draft-navarre-quic-flexicast",
       "headRefName": "suggestions",
-      "headRefOid": "954ebb5bd5ba1f65947e3fc2d8c65ff07856a5aa",
+      "headRefOid": "801bbfbd8a382d21b76319ddbee0c2f4b54bf237",
       "closedAt": null,
       "mergedAt": null,
       "mergedBy": null,
